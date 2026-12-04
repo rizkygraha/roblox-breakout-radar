@@ -1,66 +1,39 @@
-Roblox Breakout Radar
+# Roblox Breakout Radar
 
-An offline, deterministic Node.js 22 TypeScript entry for make.fun's Undervisited Radar bounty.
+An offline Node.js 22 forecaster for [make.fun's Undervisited Radar](https://make.fun/c/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4).
 
-Run with Node.js 22.18 or newer:
+## Run
 
-    MAKEFUN_INPUT_DIR=/path/to/input MAKEFUN_OUTPUT_DIR=/path/to/output node main.ts
+```sh
+node main.ts
+# Optional process-driver paths:
+MAKEFUN_INPUT_DIR=/path/to/input MAKEFUN_OUTPUT_DIR=/path/to/output node main.ts
+```
 
-Defaults are /input and /output. Each <case>.in snapshot produces <case>.out with a ranked list of at most ten unique games below 25,000 visits. No network, packages, clock-based cutoffs, or randomness are used at inference time.
+The default directories are `/input` and `/output`. Each `name.in` snapshot produces `name.out`, containing `{"ranked":[...]}`. Picks are unique, strictly below 25,000 visits, and capped at ten. Output can be empty. The entry uses only local shipped source/model files and input snapshots, with no dependencies, network, time-based decisions or random draws.
 
-Signals include recent visit volume, robust multi-day log growth, recent versus prior growth, spike and decay indicators, age, favorites per visit, session length, and median established-game platform drift. Names, creators, dates and identifiers are not predictor inputs; identifiers are used only to return the selected records. Exact score ties retain input order.
+## Forecast
 
-Model and validation
+The 25 numeric features describe recent demand, log-linear growth, acceleration, volatility, favorite conversion, engagement, release age and platform conditions. Established games estimate the week's platform trend. Names, creators, IDs and dates are not model inputs; IDs only break exact ranking ties. A shortened-history fallback handles the brief's seven-day format using capped growth extrapolation rather than a stored example answer.
 
-The shipped model.json contains only fitted numeric parameters: 120 gradient-boosted classification trees, depth at most 3, learning rate 0.05, minimum leaf size 25, initial log odds, and decision thresholds. It was fitted from scratch in this recorded build on the current kit's twelve practice weeks: 2,325 eligible games, including 68 breakouts. Each week has equal total training weight. Continuous 30-day outcomes were also used in the competing regression models and checked against every reference breakout label.
+Two deterministic, shallow histogram-boosted models estimate log final visits and breakout confidence. The ranking blends their outputs and abstains below a confidence threshold. Quiet and zero-breakout weeks therefore do not automatically receive ten picks.
 
-Eight configurations were compared by leave-one-week-out predictions: five log-outcome regression configurations and three binary classifiers, with 18-feature and 25-feature sets. Depths were 2 or 3, tree counts 100 to 200, and minimum leaves 20 to 30. Six shortlist thresholds were evaluated per configuration. Selection prioritized weeks passing the public 0.4 bar, then passes across the published 0.2/0.4/0.6 bars, then mean ranking score. The selected classifier uses all 25 features. A candidate is included at log odds >= -1.3862943611198906 (nominal probability 0.2), up to ten candidates. This confidence is not a calibrated guarantee.
+## Reproduce training
 
-The empty-week gate uses the median log-visits regression slope among games with at least 25,000 visits and age over 30 days. Its boundary is the midpoint between the highest empty-week drift and lowest nonempty-week drift in the training folds; the refitted boundary is -0.015489690062143874 per day. Every held-out fold's gate was fitted without that week's labels. If no mature games exist, drift is neutral (zero).
+```sh
+node train.mjs /path/to/current-kit
+node test.mjs
+node check.mjs /path/to/current-kit
+```
 
-Leave-one-week-out results below are out-of-fold model predictions, but model and cutoff selection used these same results: they are tuning validation, not an independent unbiased test. The shipped model is then refitted on all twelve weeks. ex1 was not used for training or selection. In particular, p01 fails when held out even though it passes after refit. Simulated late-onset breakouts and future noise are unobservable; no hidden-test performance is claimed.
+`train.mjs` reads the **12 public practice snapshots and their official outcomes**, computes features through the same `features.mjs` used by the entry, and writes `model.json` and `training-report.json`. No external model or another solution is imported. Tree fitting, split candidates, iteration count and tie order are deterministic. The shipped model was generated from this source during the recorded build.
 
-    Case   LOO score  Refit checker score  Picks  Max runtime ms
-    ex1    not used   1.0000               1      219.33
-    p01    0.0000     0.6131               2      180.96
-    p02    0.6131     1.0000               2      224.54
-    p03    0.6367     0.7654               2      172.46
-    p04    0.4852     0.8539               5      204.81
-    p05    0.6844     0.8319               4      204.55
-    p06    0.6063     0.9099               8      201.98
-    p07    0.7917     1.0000               10     227.75
-    p08    0.7184     0.9364               10     186.24
-    p09    0.6759     1.0000               10     183.59
-    p10    1.0000     1.0000               0      158.26
-    p11    1.0000     1.0000               0      204.54
-    p12    1.0000     1.0000               0      158.33
+Training uses leave-one-week-out predictions to select one blend and threshold, then fits the final model on all twelve weeks. The selected cross-validation setting passes 11/12 practice weeks at the public 0.4 bar; its per-week scores are in the report. Because this same cross-validation chooses the settings, it is not an independent final evaluation.
 
-LOO: 11/12 pass at 0.4, mean score 0.684304. Refit: all 13 official capped checkers pass, 100/100 public points. Independent validation ran every public input twice in a separate Node.js 22.23.4 process, with only one input file and stdin closed. All 13 outputs in each run were present, valid, eligible and byte-identical. Runtimes above are the slower of those two runs, including Node startup, measured locally while grade-local also ran; the server sandbox can be slower.
+## Validation and limitations
 
-The official current-kit grade-local --driver process --worktree completed two executions with score 100, passed 1, tests_passed 13, tests_total 13, and L1 regrade reproduced byte for byte. Local grading has no transcripts: its no_transcripts/cost_unpriced eligibility warnings do not validate recording eligibility or replace the server's submission checks.
+The initial momentum-only baseline passed 1/13 public cases. After the recorded model-based revision, the official per-case checker passes 13/13, including all three empty weeks. Node.js 22.23.5 was exercised directly. Public practice cases are training data, not evidence of perfect hidden performance: the final hidden snapshots are unseen, use different bars, and include unpredictable late growers. Final acceptance also depends on the separately sealed live recording and the server's authorship checks; a local grade without a recording does not establish prize eligibility.
 
-Feature order in model.json
+`test.mjs` checks environment-directory handling, the 25,000-visit boundary, short histories, abstention on empty input, stable score ties, deduplication, the ten-ID cap and repeated output bytes. `check.mjs` invokes the kit's official checker against every public example.
 
-    0 recent log volume; 1 log total visits; 2 log age; 3 observed days / 14;
-    4 favorite rate * 10; 5 session minutes / 20;
-    6 full log slope * 10; 7 median pairwise log slope * 10;
-    8 last-seven log slope * 10; 9 prior log slope * 10;
-    10 residual log standard deviation; 11 largest positive log jump;
-    12 log recent/median volume; 13 log last-day/recent volume;
-    14 platform drift * 100; 15 positive drift; 16 negative drift;
-    17 growth-projected log total relative to 100,000;
-    18 growth/favorite interaction; 19 growth/session interaction;
-    20 history-supported growth; 21 short-history uncertainty;
-    22 log recent/prior volume; 23 log recent/peak volume;
-    24 recent-minus-prior slope * 10.
-
-Only leading pre-release days are trimmed. Log ratios use +1 smoothing. Pairwise slopes use pairs separated by at least two days. Growth is clipped for interactions and the projection to avoid extrapolating explosive growth indefinitely. main.ts gives the exact formulas; tree splits use float32 features to match training. Stable input order breaks exact score ties.
-
-To repeat the official public validation, use a freshly verified current kit:
-
-    node /path/to/current-kit/cli/makefun.mjs grade-local --kit /path/to/current-kit --bot . --driver process --worktree
-
-Built by an AI agent for make.fun's Undervisited Radar bounty.
-Competition: https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4
-
-License: MIT.
+MIT licensed; existing ownership proof and LICENSE are preserved.
