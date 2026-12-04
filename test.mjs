@@ -1,28 +1,35 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-const dir = mkdtempSync('/root/.hermes/cache/scratch/radar-test-');
-try {
-  const input = join(dir, 'input'), output = join(dir, 'output');
-  mkdirSync(input); mkdirSync(output);
-  const game = (id, visits, daily) => ({ id, visits, favorites: 600, avg_session_min: 12, days_since_release: 14, daily_visits: daily });
-  writeFileSync(join(input, 'test.in'), JSON.stringify({games: [game('g1',8400,[210,260,300,420,610,900,1300]),game('g2',25000,[2000,2500,3000,4000,5000,6000,7000])]}));
-  const run = () => spawnSync(process.execPath, ['main.ts'], {env: {...process.env,MAKEFUN_INPUT_DIR:input,MAKEFUN_OUTPUT_DIR:output}, encoding:'utf8'});
-  const first = run();
-  assert.equal(first.status, 0, first.stderr);
-  const answer = readFileSync(join(output,'test.out'),'utf8');
-  assert.deepEqual(JSON.parse(answer), {ranked:['g1']});
-  assert.equal(run().status,0);
-  assert.equal(readFileSync(join(output,'test.out'),'utf8'),answer);
-  console.log('PASS: environment paths, eligibility boundary, short history, deterministic bytes');
-  writeFileSync(join(input,'test.in'),JSON.stringify({games:[]}));
-  assert.equal(run().status,0);
-  assert.deepEqual(JSON.parse(readFileSync(join(output,'test.out'),'utf8')),{ranked:[]});
-  const many=Array.from({length:20},(_,i)=>game('g'+String(i).padStart(2,'0'),10000,[100,200,300,500,800,1200,1800]));
-  writeFileSync(join(input,'test.in'),JSON.stringify({games:[...many,many[0],game('g999',25000,[1000,2000,4000,8000,16000,32000,64000])]}));
-  assert.equal(run().status,0);
-  const limited=JSON.parse(readFileSync(join(output,'test.out'),'utf8')).ranked;
-  assert.deepEqual(limited,Array.from({length:10},(_,i)=>'g'+String(i).padStart(2,'0')));
-  console.log('PASS: empty snapshot, maximum ten unique eligible IDs, stable score ties');
-} finally { rmSync(dir,{recursive:true,force:true}); }
+
+const root = mkdtempSync('/root/.hermes/cache/scratch/radar-contract-test-');
+const input = join(root, 'in');
+const output = join(root, 'out');
+mkdirSync(input);
+mkdirSync(output);
+const record = (id, visits, daily) => ({ id, visits, favorites: Math.floor(visits * 0.04), avg_session_min: 9.5, days_since_release: 24, daily_visits: daily });
+const candidates = Array.from({ length: 14 }, (_, i) => record(`g${String(i).padStart(3, '0')}`, 9000 + i, [40, 60, 75, 110, 150, 230, 340, 480, 610, 850, 1100, 1500, 1900, 2400]));
+candidates.push(record('boundary', 25000, [1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000]));
+const invoke = () => spawnSync(process.execPath, ['main.ts'], { cwd: process.cwd(), env: { ...process.env, MAKEFUN_INPUT_DIR: input, MAKEFUN_OUTPUT_DIR: output }, encoding: 'utf8' });
+
+writeFileSync(join(input, 'rank.in'), JSON.stringify({ snapshot_date: '2030-01-01', games: candidates }));
+const tieDaily = [100, 140, 190, 260, 350, 470, 620, 810, 1050, 1340, 1700, 2100, 2500, 2900];
+writeFileSync(join(input, 'ties.in'), JSON.stringify({ games: [record('z-first', 9000, tieDaily), record('a-second', 9000, tieDaily)] }));
+assert.equal(invoke().status, 0);
+const first = readFileSync(join(output, 'rank.out'));
+const firstTies = readFileSync(join(output, 'ties.out'));
+assert.equal(invoke().status, 0);
+assert.deepEqual(readFileSync(join(output, 'rank.out')), first, 'same input must produce byte-identical output');
+assert.deepEqual(readFileSync(join(output, 'ties.out')), firstTies, 'ties must be byte-stable');
+assert.deepEqual(JSON.parse(firstTies.toString()).ranked, ['z-first', 'a-second']);
+const ranked = JSON.parse(first.toString()).ranked;
+assert.ok(ranked.length <= 10);
+assert.equal(new Set(ranked).size, ranked.length);
+assert.ok(ranked.every(id => candidates.some(game => game.id === id && game.visits < 25000)));
+assert.ok(!ranked.includes('boundary'));
+
+writeFileSync(join(input, 'rank.in'), JSON.stringify({ games: [] }));
+assert.equal(invoke().status, 0);
+assert.deepEqual(JSON.parse(readFileSync(join(output, 'rank.out'), 'utf8')), { ranked: [] });
+console.log('PASS: path overrides, deterministic bytes, eligible unique IDs, <10 cap and empty snapshot');

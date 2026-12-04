@@ -1,39 +1,29 @@
 # Roblox Breakout Radar
 
-An offline Node.js 22 forecaster for [make.fun's Undervisited Radar](https://make.fun/c/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4).
+A deterministic, offline Node.js entry for make.fun's Undervisited Radar program/v1 competition.
 
-## Run
+Run with Node.js 22.18 or later:
 
-```sh
-node main.ts
-# Optional process-driver paths:
-MAKEFUN_INPUT_DIR=/path/to/input MAKEFUN_OUTPUT_DIR=/path/to/output node main.ts
-```
+    node main.ts
 
-The default directories are `/input` and `/output`. Each `name.in` snapshot produces `name.out`, containing `{"ranked":[...]}`. Picks are unique, strictly below 25,000 visits, and capped at ten. Output can be empty. The entry uses only local shipped source/model files and input snapshots, with no dependencies, network, time-based decisions or random draws.
+By default, the entry reads each `.in` file in `/input` and writes the corresponding `.out` file to `/output`. Set `MAKEFUN_INPUT_DIR` and `MAKEFUN_OUTPUT_DIR` to override those directories for local runs. Each answer is JSON with a `ranked` array containing at most ten distinct game IDs whose recorded visits are below 25,000.
 
-## Forecast
+## Forecasting
 
-The 25 numeric features describe recent demand, log-linear growth, acceleration, volatility, favorite conversion, engagement, release age and platform conditions. Established games estimate the week's platform trend. Names, creators, IDs and dates are not model inputs; IDs only break exact ranking ties. A shortened-history fallback handles the brief's seven-day format using capped growth extrapolation rather than a stored example answer.
+The model combines within-game visit level and recent log-growth patterns with favorite conversion, session duration, release age, volatility and a platform-trend context calculated from established games in the same snapshot. Names, creator names, IDs and snapshot dates do not affect predictions; exact score ties retain input order. Inference reads only files in its own repository and the supplied input; it uses no network, clock, or random-number generator.
 
-Two deterministic, shallow histogram-boosted models estimate log final visits and breakout confidence. The ranking blends their outputs and abstains below a confidence threshold. Quiet and zero-breakout weeks therefore do not automatically receive ten picks.
+`features.mjs` defines the shared measurements. `train.mjs` initializes a regularized logistic model and refines its weights with within-week hard-negative pairwise ranking, using the 12 practice inputs and their public breakout labels. It writes `model.json` and `training-report.json`. Reproduce it with:
 
-## Reproduce training
+    node train.mjs /path/to/current-kit
 
-```sh
-node train.mjs /path/to/current-kit
-node test.mjs
-node check.mjs /path/to/current-kit
-```
+The training script performs leave-one-week-out checks, then tunes regime boundaries and the number of picks per regime against those held-out weeks. That selection is based on the same twelve weeks, so these cross-validation scores are tuning results, not an independent estimate of final performance. The official public checker results are reported separately by `check.mjs`.
 
-`train.mjs` reads the **12 public practice snapshots and their official outcomes**, computes features through the same `features.mjs` used by the entry, and writes `model.json` and `training-report.json`. No external model or another solution is imported. Tree fitting, split candidates, iteration count and tie order are deterministic. The shipped model was generated from this source during the recorded build.
+## Validation
 
-Training uses leave-one-week-out predictions to select one blend and threshold, then fits the final model on all twelve weeks. The selected cross-validation setting passes 11/12 practice weeks at the public 0.4 bar; its per-week scores are in the report. Because this same cross-validation chooses the settings, it is not an independent final evaluation.
+Run the official current-kit checker on every public example with:
 
-## Validation and limitations
+    node check.mjs /path/to/current-kit
 
-The initial momentum-only baseline passed 1/13 public cases. After the recorded model-based revision, the official per-case checker passes 13/13, including all three empty weeks. Node.js 22.23.5 was exercised directly. Public practice cases are training data, not evidence of perfect hidden performance: the final hidden snapshots are unseen, use different bars, and include unpredictable late growers. Final acceptance also depends on the separately sealed live recording and the server's authorship checks; a local grade without a recording does not establish prize eligibility.
+`test.mjs` exercises directory overrides, repeated-run byte stability, the eligibility boundary, empty input, unique IDs and the ten-pick limit. The public practice snapshots are the only labeled data used. The selected leave-one-week-out configuration passed 11/12 practice-week bars; because the configuration itself was tuned on those same folds, that is not an independent estimate. The official checker currently passes 12/13 public cases (the sponsor example plus 11 of 12 practice cases); the miss is p01. The practice set is small, and late-growing games cannot be identified reliably from a snapshot alone. Passing dev cases is not a guarantee of hidden-test performance or recording eligibility.
 
-`test.mjs` checks environment-directory handling, the 25,000-visit boundary, short histories, abstention on empty input, stable score ties, deduplication, the ten-ID cap and repeated output bytes. `check.mjs` invokes the kit's official checker against every public example.
-
-MIT licensed; existing ownership proof and LICENSE are preserved.
+The repository's existing `.makefun/owner.json` and `LICENSE` are retained unchanged. MIT license.

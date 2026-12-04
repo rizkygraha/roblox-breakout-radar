@@ -1,121 +1,109 @@
 {
-  "method": "leave-one-week-out; 12 public snapshots; no identifiers as features",
+  "method": "Leave-one-week-out logistic ranking fit; features computed from numerical snapshot fields only.",
+  "data": {
+    "practice_weeks": 12,
+    "eligible_game_rows": 2325,
+    "positive_examples": 68
+  },
   "selection": {
-    "mix": 0.5,
-    "cutoff": -1,
-    "results": [
+    "zero_floor": -0.12,
+    "quiet_ceiling": -0.005,
+    "viral_floor": 0.08,
+    "counts": {
+      "quiet": 1,
+      "normal": 8,
+      "viral": 10
+    },
+    "passed": 11,
+    "mean_score": 0.6010885313155225,
+    "scores": [
       0,
       0.6131471927654584,
-      0.7653606369886217,
-      0.5087403079104241,
-      0.8318724637288826,
-      0.41231449937143627,
-      0.6618313225363274,
-      0.7034066032439746,
-      0.841492960259019,
+      0.46927872602275644,
+      0.44167373394786114,
+      0.49684601414843915,
+      0.5362934382936664,
+      0.40112489502598436,
+      0.7721596254947203,
+      0.4825387500873843,
       1,
       1,
       1
     ],
-    "passed": 11,
-    "value": 11.347423582783506
+    "objective": 11.300544265657761
   },
   "weeks": [
     {
-      "name": "p01",
+      "id": "p01",
       "breakouts": 2,
-      "platform": [
-        -0.009304800718978837,
-        -0.00014214866994504566
-      ]
+      "context_growth": -0.06825390969459584,
+      "held_out_score": 0
     },
     {
-      "name": "p02",
+      "id": "p02",
       "breakouts": 2,
-      "platform": [
-        -0.0031255927640221953,
-        0.006422337869579829
-      ]
+      "context_growth": -0.013114942077828018,
+      "held_out_score": 0.6131471927654584
     },
     {
-      "name": "p03",
+      "id": "p03",
       "breakouts": 3,
-      "platform": [
-        -0.01181712129909585,
-        -0.0005913198231806706
-      ]
+      "context_growth": -0.07922708582261909,
+      "held_out_score": 0.46927872602275644
     },
     {
-      "name": "p04",
+      "id": "p04",
       "breakouts": 5,
-      "platform": [
-        0.0008484653074370194,
-        0.006012236415958191
-      ]
+      "context_growth": -0.0005738881075728061,
+      "held_out_score": 0.44167373394786114
     },
     {
-      "name": "p05",
+      "id": "p05",
       "breakouts": 4,
-      "platform": [
-        -0.00022119485325518948,
-        0.009149270039345124
-      ]
+      "context_growth": 0.00940151080247183,
+      "held_out_score": 0.49684601414843915
     },
     {
-      "name": "p06",
+      "id": "p06",
       "breakouts": 7,
-      "platform": [
-        0.003175660149333205,
-        0.018080135991488614
-      ]
+      "context_growth": 0.030002250303798914,
+      "held_out_score": 0.5362934382936664
     },
     {
-      "name": "p07",
+      "id": "p07",
       "breakouts": 15,
-      "platform": [
-        0.025821546948595925,
-        0.032820708942444723
-      ]
+      "context_growth": 0.18239861620680003,
+      "held_out_score": 0.40112489502598436
     },
     {
-      "name": "p08",
+      "id": "p08",
       "breakouts": 14,
-      "platform": [
-        0.026496817417692987,
-        0.043596162957423315
-      ]
+      "context_growth": 0.21668076486089038,
+      "held_out_score": 0.7721596254947203
     },
     {
-      "name": "p09",
+      "id": "p09",
       "breakouts": 16,
-      "platform": [
-        0.027244882774701846,
-        0.04111985033514784
-      ]
+      "context_growth": 0.18430371799794598,
+      "held_out_score": 0.4825387500873843
     },
     {
-      "name": "p10",
+      "id": "p10",
       "breakouts": 0,
-      "platform": [
-        -0.021783065801426874,
-        -0.014619558824156971
-      ]
+      "context_growth": -0.13836854512337257,
+      "held_out_score": 1
     },
     {
-      "name": "p11",
+      "id": "p11",
       "breakouts": 0,
-      "platform": [
-        -0.023053660860339702,
-        -0.01625602983767579
-      ]
+      "context_growth": -0.1417679325626256,
+      "held_out_score": 1
     },
     {
-      "name": "p12",
+      "id": "p12",
       "breakouts": 0,
-      "platform": [
-        -0.024587478546544875,
-        -0.015827433400253475
-      ]
+      "context_growth": -0.1615706126889158,
+      "held_out_score": 1
     }
   ]
 }

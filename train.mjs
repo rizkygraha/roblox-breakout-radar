@@ -1,90 +1,151 @@
-// Dependency-free deterministic histogram gradient boosting on public practice data.
+// Reproducible logistic ranking fit, using only the kit's twelve labeled practice weeks.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { context, features, predict, mean } from './features.mjs';
-const kit=resolve(process.argv[2]);
-const weeks=[];
-for(let i=1;i<=12;i++) {
-  const name='p'+String(i).padStart(2,'0');
-  const snapshot=JSON.parse(readFileSync(join(kit,'examples/input',name+'.in'),'utf8'));
-  const ref=JSON.parse(readFileSync(join(kit,'examples/reference',name+'.out'),'utf8'));
-  const c=context(snapshot.games);
-  const rows=snapshot.games.filter(g=>g.visits<25000).map(g=>({id:g.id,x:features(g,c),y:Math.log(Math.max(1,ref.outcomes[g.id])/100000),hit:Number(ref.breakouts.includes(g.id))}));
-  weeks.push({name,c,truth:ref.breakouts,rows});
+import { extractFeatures, marketContext, scoreVector } from './features.mjs';
+
+const kit = resolve(process.argv[2] || '.');
+const cases = [];
+for (let week = 1; week <= 12; week++) {
+  const id = `p${String(week).padStart(2, '0')}`;
+  const snapshot = JSON.parse(readFileSync(join(kit, 'examples/input', `${id}.in`), 'utf8'));
+  const reference = JSON.parse(readFileSync(join(kit, 'examples/reference', `${id}.out`), 'utf8'));
+  const context = marketContext(snapshot.games);
+  const positive = new Set(reference.breakouts || reference.ranked);
+  const rows = snapshot.games.filter(game => game.visits < 25000).map((game, order) => ({
+    week: id,
+    id: game.id,
+    order,
+    x: extractFeatures(game, context),
+    y: positive.has(game.id) ? 1 : 0
+  }));
+  cases.push({ id, context, truth: [...positive], rows });
 }
-function train(rows,kind,rounds=160) {
-  const nf=rows[0].x.length, bins=40;
-  const cuts=Array.from({length:nf},(_,f)=>{
-    const a=rows.map(r=>r.x[f]).sort((a,b)=>a-b);
-    return [...new Set(Array.from({length:bins-1},(_,i)=>a[Math.floor((i+1)*a.length/bins)]))];
-  });
-  const encoded=rows.map(r=>r.x.map((x,f)=>{let b=0;while(b<cuts[f].length&&x>cuts[f][b])b++;return b;}));
-  const y=rows.map(r=>kind==='class'?r.hit:r.y);
-  const base=kind==='class'?Math.log((y.reduce((a,b)=>a+b,0)+1)/(y.length-y.reduce((a,b)=>a+b,0)+1)):mean(y);
-  const score=rows.map(()=>base),rate=0.065, trees=[];
-  for(let step=0;step<rounds;step++) {
-    const grad=[],hess=[];
-    for(let i=0;i<rows.length;i++) {
-      if(kind==='class') {
-        const p=1/(1+Math.exp(-score[i])); grad.push(y[i]-p);hess.push(Math.max(.015,p*(1-p)));
-      } else {grad.push(y[i]-score[i]);hess.push(1);}
+
+function fit(rows) {
+  const count = rows.length;
+  const width = rows[0].x.length;
+  const center = Array(width).fill(0);
+  for (const row of rows) for (let j = 0; j < width; j++) center[j] += row.x[j] / count;
+  const scale = Array(width).fill(0);
+  for (const row of rows) for (let j = 0; j < width; j++) scale[j] += (row.x[j] - center[j]) ** 2 / count;
+  for (let j = 0; j < width; j++) scale[j] = Math.sqrt(scale[j]) || 1;
+
+  const positiveCount = rows.reduce((sum, row) => sum + row.y, 0);
+  const positiveWeight = 2.5;
+  const negatives = count - positiveCount;
+  const bias = Math.log((positiveWeight * positiveCount + 0.5) / (negatives + 0.5));
+  const weights = Array(width).fill(0);
+  const samples = rows.map(row => ({
+    x: row.x.map((value, j) => (value - center[j]) / scale[j]), y: row.y,
+    weight: row.y ? positiveWeight : 1
+  }));
+  let intercept = bias;
+  const step = 0.045;
+  const penalty = 0.055;
+  for (let epoch = 0; epoch < 900; epoch++) {
+    const gradient = Array(width).fill(0);
+    let interceptGradient = 0;
+    for (const row of samples) {
+      let z = intercept;
+      for (let j = 0; j < width; j++) z += weights[j] * row.x[j];
+      const probability = z > 30 ? 1 : z < -30 ? 0 : 1 / (1 + Math.exp(-z));
+      const error = (row.y - probability) * row.weight;
+      interceptGradient += error;
+      for (let j = 0; j < width; j++) gradient[j] += error * row.x[j];
     }
-    function grow(ids,depth) {
-      let G=0,H=0;for(const i of ids){G+=grad[i];H+=hess[i];}
-      const leaf=[G/(H+(kind==='class'?2:5))];
-      if(depth===0||ids.length<24) return leaf;
-      let best=0,bf=-1,bb=0;
-      for(let f=0;f<nf;f++) {
-        const gs=new Float64Array(cuts[f].length+1),hs=new Float64Array(gs.length),ns=new Int32Array(gs.length);
-        for(const i of ids){const b=encoded[i][f];gs[b]+=grad[i];hs[b]+=hess[i];ns[b]++;}
-        let gl=0,hl=0,nl=0;
-        for(let b=0;b<cuts[f].length;b++) {
-          gl+=gs[b];hl+=hs[b];nl+=ns[b];
-          if(nl<10||ids.length-nl<10)continue;
-          const gain=gl*gl/(hl+3)+(G-gl)**2/(H-hl+3)-G*G/(H+3);
-          if(gain>best){best=gain;bf=f;bb=b;}
-        }
-      }
-      if(bf<0)return leaf;
-      const left=[],right=[];for(const i of ids)(encoded[i][bf]<=bb?left:right).push(i);
-      return [bf,cuts[bf][bb],grow(left,depth-1),grow(right,depth-1)];
-    }
-    const tree=grow(rows.map((_,i)=>i),3);trees.push(tree);
-    for(let i=0;i<rows.length;i++)score[i]+=rate*predict({base:0,rate:1,trees:[tree]},rows[i].x);
+    const divisor = count;
+    intercept += step * interceptGradient / divisor;
+    for (let j = 0; j < width; j++) weights[j] += step * (gradient[j] / divisor - penalty * weights[j]);
   }
-  return {base,rate,trees};
-}
-function metric(picks,truth) {
-  if(!picks.length)return truth.length?0:1;
-  const discount=i=>1/Math.log2(i+2);
-  let gain=0,ideal=0;
-  for(let i=0;i<Math.max(picks.length,Math.min(10,truth.length));i++)ideal+=discount(i);
-  picks.forEach((r,i)=>{if(truth.includes(r.id))gain+=discount(i);});
-  return gain/ideal;
-}
-const cross=[];
-for(let held=0;held<weeks.length;held++) {
-  const rows=weeks.filter((_,i)=>i!==held).flatMap(w=>w.rows);
-  const regression=train(rows,'reg'),classifier=train(rows,'class');
-  const w=weeks[held];
-  const ranked=w.rows.map(r=>({...r,reg:predict(regression,r.x),logit:predict(classifier,r.x)}));
-  cross.push({name:w.name,c:w.c,truth:w.truth,ranked});
-  console.log(w.name,'breakouts',w.truth.length,'platform',w.c.map(x=>x.toFixed(4)).join(','));
-}
-// Select one simple, week-independent confidence cutoff using held-out weeks.
-let best=null;
-for(const mix of [0,.25,.5,.75,1])for(const cutoff of [-2,-1.5,-1,-.5,0,.5,1]) {
-  const results=cross.map(w=>{
-    const ranked=w.ranked.map(r=>({...r,s:mix*r.logit+(1-mix)*r.reg*3})).sort((a,b)=>b.s-a.s);
-    const picks=ranked.filter(r=>r.s>=cutoff).slice(0,10);
-    return metric(picks,w.truth);
+  const standardized = rows.map(row => row.x.map((value, j) => (value - center[j]) / scale[j]));
+  const groups = new Map();
+  rows.forEach((row, index) => {
+    if (!groups.has(row.week)) groups.set(row.week, { positives: [], negatives: [] });
+    groups.get(row.week)[row.y ? 'positives' : 'negatives'].push(index);
   });
-  const passed=results.filter(x=>x>=.4-1e-9).length;
-  const value=passed+mean(results)*.5;
-  if(!best||value>best.value)best={mix,cutoff,results,passed,value};
+  for (let epoch = 0; epoch < 140; epoch++) {
+    const scores = standardized.map(vector => vector.reduce((sum, value, j) => sum + value * weights[j], 0));
+    const gradient = Array(width).fill(0);
+    let pairCount = 0;
+    for (const group of groups.values()) {
+      const hardNegatives = [...group.negatives].sort((a, b) => scores[b] - scores[a] || rows[a].order - rows[b].order).slice(0, 16);
+      for (const positive of group.positives) for (const negative of hardNegatives) {
+        const difference = scores[positive] - scores[negative];
+        const pairError = difference > 30 ? 0 : difference < -30 ? 1 : 1 / (1 + Math.exp(difference));
+        for (let j = 0; j < width; j++) gradient[j] += pairError * (standardized[positive][j] - standardized[negative][j]);
+        pairCount++;
+      }
+    }
+    const step = 0.035 * (1 - 0.45 * epoch / 140);
+    for (let j = 0; j < width; j++) weights[j] += step * (gradient[j] / Math.max(1, pairCount) - 0.035 * weights[j]);
+  }
+  return { center, scale, weights, bias: 0, positive_weight: positiveWeight, objective: 'within-week-hard-negative-pairwise' };
 }
-console.log('LEAVE-ONE-WEEK-OUT',JSON.stringify(best));
-const all=weeks.flatMap(w=>w.rows);
-const model={version:1,mix:best.mix,cutoff:best.cutoff,regression:train(all,'reg'),classifier:train(all,'class')};
-writeFileSync('model.json',JSON.stringify(model)+'\n');
-writeFileSync('training-report.json',JSON.stringify({method:'leave-one-week-out; 12 public snapshots; no identifiers as features',selection:best,weeks:cross.map(w=>({name:w.name,breakouts:w.truth.length,platform:w.c}))},null,2)+'\n');
+
+function discountedScore(picks, truth) {
+  if (picks.length === 0) return truth.length === 0 ? 1 : 0;
+  const idealCount = Math.max(picks.length, Math.min(truth.length, 10));
+  let ideal = 0;
+  for (let index = 0; index < idealCount; index++) ideal += 1 / Math.log2(index + 2);
+  let earned = 0;
+  picks.forEach((item, index) => { if (truth.includes(item.id)) earned += 1 / Math.log2(index + 2); });
+  return earned / ideal;
+}
+
+const heldOut = cases.map((held, index) => {
+  const trainingRows = cases.filter((_, i) => i !== index).flatMap(item => item.rows);
+  const model = fit(trainingRows);
+  const predictions = held.rows.map(row => ({ id: row.id, order: row.order, score: scoreVector(model, row.x) }));
+  return { id: held.id, context: held.context, truth: held.truth, predictions };
+});
+
+for (const week of heldOut) week.predictions.sort((a, b) => b.score - a.score || a.order - b.order);
+const zeroFloors = [-0.12, -0.10, -0.09];
+const quietCeilings = [-0.02, -0.005, 0.01];
+const viralFloors = [0.08, 0.12, 0.16];
+let selection = null;
+for (const zeroFloor of zeroFloors) for (const quietCeiling of quietCeilings) for (const viralFloor of viralFloors) {
+  if (quietCeiling <= zeroFloor || viralFloor <= quietCeiling) continue;
+  const category = week => week.context[0] < zeroFloor ? 'zero'
+    : week.context[0] < quietCeiling ? 'quiet'
+      : week.context[0] >= viralFloor ? 'viral' : 'normal';
+  const counts = { quiet: 0, normal: 0, viral: 0 };
+  for (const label of ['quiet', 'normal', 'viral']) {
+    const group = heldOut.filter(week => category(week) === label);
+    let best = null;
+    for (let count = 0; count <= 10; count++) {
+      const scores = group.map(week => discountedScore(week.predictions.slice(0, count), week.truth));
+      const passed = scores.filter(score => score >= 0.4 - 1e-9).length;
+      const total = scores.reduce((sum, score) => sum + score, 0);
+      const objective = passed + total * 0.5 / heldOut.length;
+      if (!best || objective > best.objective || (objective === best.objective && count < best.count)) {
+        best = { count, objective };
+      }
+    }
+    counts[label] = best.count;
+  }
+  const scores = heldOut.map(week => {
+    const kind = category(week);
+    const picks = kind === 'zero' ? [] : week.predictions.slice(0, counts[kind]);
+    return discountedScore(picks, week.truth);
+  });
+  const passed = scores.filter(score => score >= 0.4 - 1e-9).length;
+  const meanScore = scores.reduce((sum, score) => sum + score, 0) / scores.length;
+  const objective = passed + meanScore * 0.5;
+  if (!selection || objective > selection.objective ||
+      (objective === selection.objective && counts.quiet + counts.normal + counts.viral < selection.counts.quiet + selection.counts.normal + selection.counts.viral)) {
+    selection = { zero_floor: zeroFloor, quiet_ceiling: quietCeiling, viral_floor: viralFloor, counts, passed, mean_score: meanScore, scores, objective };
+  }
+}
+
+const model = { format: 'radar-logistic/v1', ...selection,
+  classifier: fit(cases.flatMap(item => item.rows)) };
+writeFileSync(new URL('./model.json', import.meta.url), JSON.stringify(model) + '\n');
+const report = {
+  method: 'Leave-one-week-out logistic ranking fit; features computed from numerical snapshot fields only.',
+  data: { practice_weeks: cases.length, eligible_game_rows: cases.reduce((sum, item) => sum + item.rows.length, 0), positive_examples: cases.reduce((sum, item) => sum + item.truth.length, 0) },
+  selection,
+  weeks: heldOut.map((week, index) => ({ id: week.id, breakouts: week.truth.length, context_growth: week.context[0], held_out_score: selection.scores[index] }))
+};
+writeFileSync(new URL('./training-report.json', import.meta.url), JSON.stringify(report, null, 2) + '\n');
+console.log(JSON.stringify(report));
